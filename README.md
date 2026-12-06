@@ -6,6 +6,24 @@ Includes a native reverse-engineered HID driver to read the **detachable Right C
 
 Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on Arch Linux, CachyOS, Bazzite, ChimeraOS, and other Linux distributions.
 
+> ## 🍃 SteamOS 3.9.x users (Legion Go + Valve SteamOS)
+>
+> This fork adds a **SteamOS-specific installer that does not require
+> `steamos-readonly disable`**: the patched binary lives in `~/legion-go-gyro-fix/`
+> and the stock `inputplumber.service` is redirected to it via a systemd override.
+> The system partition is never touched, and OS updates cannot revert the fix.
+>
+> ```bash
+> bash install-steamos.sh      # install (config, udev rules, service override)
+> python3 ~/legion-go-gyro-fix/test-gyro.py   # verify Pitch/Yaw/Roll live
+> bash ~/legion-go-gyro-fix/uninstall-steamos.sh   # full rollback
+> ```
+>
+> See [BUILD.md](BUILD.md) for the reproducible build of the prebuilt binary and
+> [SHA256SUMS](SHA256SUMS) for integrity checks. Root cause and upstream status:
+> [ShadowBlip/InputPlumber#678](https://github.com/ShadowBlip/InputPlumber/issues/678),
+> [ValveSoftware/SteamOS#2440](https://github.com/ValveSoftware/SteamOS/issues/2440).
+
 ---
 
 ## 🎯 What This Fix Solves
@@ -44,6 +62,9 @@ Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on
 
 | File | Description |
 | :--- | :--- |
+| `install-steamos.sh` / `uninstall-steamos.sh` | **SteamOS 3.9.x installer/rollback without disabling rootfs immutability** |
+| `BUILD.md` | Reproducible build instructions for the prebuilt binary (upstream commit + toolchain) |
+| `SHA256SUMS` | Integrity checksum for the prebuilt binary |
 | `fix-inputplumber.sh` | Comprehensive build & maintenance tool (installer, source rebuild, pacman hook, uninstaller, health check) |
 | `uninstall-gyro-fix.sh` | Complete uninstaller: restores stock binary, cleans udev/yaml overrides, resets MCU to defaults |
 | `set-controller-gyro-speed.sh` | Live real-time speed multiplier tuner for Right Joy-Con gyro (`/etc/inputplumber/controller_gyro_speed`) |
@@ -170,4 +191,3 @@ The uninstaller (`uninstall-gyro-fix.sh` / `fix-inputplumber.sh --uninstall`) pe
 
 ## 📜 License
 MIT License
-
