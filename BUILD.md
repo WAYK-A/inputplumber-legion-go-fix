@@ -1,8 +1,9 @@
 # Reproducible Build
 
-The prebuilt binary (attached to GitHub Releases as
-`inputplumber-0.79.3-steamos-x86_64`) was produced as follows. Anyone can
-verify or rebuild it byte-for-byte from the same sources.
+The release zip attached to GitHub Releases
+(`legion-go-gyro-fix-steamos-v0.79.3.zip`) contains the patched binary
+produced as follows. Anyone can verify or rebuild it byte-for-byte from the
+same sources.
 
 ## Sources
 
@@ -34,19 +35,19 @@ cargo build --release --bin inputplumber
 ## Verifying the published binary
 
 ```bash
-sha256sum inputplumber-0.79.3-steamos-x86_64
+sha256sum inputplumber
 # must equal the value in SHA256SUMS
-strings inputplumber-0.79.3-steamos-x86_64 | grep "Enabling internal gyroscope"
+strings inputplumber | grep "Enabling internal gyroscope"
 # must print: Enabling internal gyroscope and accelerometer.
 ```
 
-## Publishing a new binary
+## Publishing a new release zip
 
-`publish-release.sh` uploads the binary as a Release asset:
+`publish-release.sh` creates a Release and uploads the zip as its asset:
 
 ```bash
 export GITHUB_TOKEN=<token with repo scope>
-bash publish-release.sh v0.79.3-steamos path/to/inputplumber
+bash publish-release.sh v0.79.3-steamos legion-go-gyro-fix-steamos-v0.79.3.zip
 ```
 
 ## Runtime dependencies on SteamOS 3.9.x
