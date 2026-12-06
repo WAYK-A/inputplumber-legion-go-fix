@@ -1,7 +1,8 @@
 # Reproducible Build
 
-The prebuilt binary in `dist/` was produced as follows. Anyone can verify or
-rebuild it byte-for-byte from the same sources.
+The prebuilt binary (attached to GitHub Releases as
+`inputplumber-0.79.3-steamos-x86_64`) was produced as follows. Anyone can
+verify or rebuild it byte-for-byte from the same sources.
 
 ## Sources
 
@@ -33,10 +34,19 @@ cargo build --release --bin inputplumber
 ## Verifying the published binary
 
 ```bash
-sha256sum dist/inputplumber-0.79.3-steamos-x86_64
+sha256sum inputplumber-0.79.3-steamos-x86_64
 # must equal the value in SHA256SUMS
-strings dist/inputplumber-0.79.3-steamos-x86_64 | grep "Enabling internal gyroscope"
+strings inputplumber-0.79.3-steamos-x86_64 | grep "Enabling internal gyroscope"
 # must print: Enabling internal gyroscope and accelerometer.
+```
+
+## Publishing a new binary
+
+`publish-release.sh` uploads the binary as a Release asset:
+
+```bash
+export GITHUB_TOKEN=<token with repo scope>
+bash publish-release.sh v0.79.3-steamos path/to/inputplumber
 ```
 
 ## Runtime dependencies on SteamOS 3.9.x
