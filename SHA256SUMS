@@ -1,1 +1,4 @@
-a7801f0fee8bd12b200163559b04b7f6b6bca89aac7822be32ca88fef84ecc60  dist/inputplumber-0.79.3-steamos-x86_64
+# SHA256 of the prebuilt binary attached to GitHub Releases
+# (inputplumber-0.79.3-steamos-x86_64). Verify after download:
+#   sha256sum inputplumber-0.79.3-steamos-x86_64
+a7801f0fee8bd12b200163559b04b7f6b6bca89aac7822be32ca88fef84ecc60  inputplumber-0.79.3-steamos-x86_64
