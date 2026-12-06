@@ -1,12 +1,122 @@
+# Нативный фикс гироскопа и контроллеров InputPlumber для Lenovo Legion Go (83E1)
 # InputPlumber Native Gyroscope & Controller Fix for Lenovo Legion Go (83E1)
+
+---
+
+## 🇷🇺 Русская версия
+
+Полное решение: нативный HID-драйвер, патч, конфигурационные профили и скрипты для полноценного плавного гироскопа 200 Гц и прицеливания движением на **Lenovo Legion Go** через **InputPlumber**, с поддержкой **DualSense (DS5)** и **Steam Deck (`deck-uhid`)**.
+
+Включает нативный драйвер, считывающий IMU съёмного правого контроллера напрямую через `hidraw`, в обход ограничений «планшетного» датчика.
+
+Работает в Desktop Mode и Gamescope (Game Mode) на Arch Linux, CachyOS, Bazzite, ChimeraOS и других дистрибутивах, а также на **Valve SteamOS 3.9.x**.
+
+### 🍃 Пользователи SteamOS 3.9.x (Legion Go + Valve SteamOS)
+
+Этот форк добавляет **установщик, не требующий `steamos-readonly disable`**: пропатченный бинарник лежит в `~/legion-go-gyro-fix/`, а штатный `inputplumber.service` перенаправляется на него через systemd-override. Системный раздел не затрагивается, обновления SteamOS фикс не откатывают.
+
+```bash
+bash install-steamos.sh      # установка (конфиг, udev-правила, override сервиса)
+python3 ~/legion-go-gyro-fix/test-gyro.py   # проверка Pitch/Yaw/Roll в реальном времени
+bash ~/legion-go-gyro-fix/uninstall-steamos.sh   # полный откат
+```
+
+Готовый архив для SteamOS прикреплён к [GitHub Releases](https://github.com/WAYK-A/inputplumber-legion-go-fix/releases). Воспроизводимая сборка — в [BUILD.md](BUILD.md), контрольные суммы — в [SHA256SUMS](SHA256SUMS). Причина проблемы и статус апстрима: [ShadowBlip/InputPlumber#678](https://github.com/ShadowBlip/InputPlumber/issues/678), [ValveSoftware/SteamOS#2440](https://github.com/ValveSoftware/SteamOS/issues/2440).
+
+### 🎯 Что чинит этот фикс
+
+1. **Нативный IMU-драйвер правого контроллера:**
+   * **Причина:** апстримный InputPlumber поддерживал только внутренний «планшетный» IMU через Linux IIO/AMD SFH. Датчик съёмного правого Joy-Con оставался тёмным из-за проприетарного HID-протокола Lenovo.
+   * **Фикс:** нативная HID-обработка в `go1_driver.rs` и `go2_driver.rs`: связь через `hidraw` на Interface 2, рукопожатие 7-байтными командами (`0x6A 0x02` / `0x07`) для разблокировки потока 16-битных данных движения с MCU контроллера.
+2. **Мёртвый гироскоп в Steam Input (отсутствие вектора гравитации):**
+   * **Причина:** стоковый конфиг InputPlumber не содержал `accel_3d`, эмуляция Steam Deck (`deck-uhid`) отдавала гравитацию `(0, 0, 0)`. Steam требует вектор 1G для компенсации дрейфа и ориентации — без него IMU полностью игнорируется.
+   * **Фикс:** добавлен `accel_3d` с корректной матрицей ориентации и циклическими keep-alive отправками гравитации каждые 120 мс.
+3. **Hotplug и отсоединение (восстановление после сброса MCU):**
+   * **Причина:** док/отсоединение контроллера вызывает сброс питания MCU (`0x61eb` <-> `0x61ed`), обрывая поток движения и ломая циклы опроса `hidraw`.
+   * **Фикс:** обработка переподключения повторяет 7-байтное рукопожатие и аккуратно перебиндивает поток без падения демона.
+4. **Фильтр глитчей прошивки и линейная калибровка:**
+   * **Причина:** прошивка Lenovo периодически шлёт ложные пакеты `0x00FE` / `0x00FF`, вызывая микрофризы и дёрганье камеры; завышенные множители вызывали клиппинг 16 бит в Steam.
+   * **Фикс:** побайтовый фильтр невалидных пакетов и нормализованное масштабирование 1:1 под физическую угловую скорость — нативные ползунки Steam Input работают как надо.
+5. **Постоянный MAC DualSense (профили гироскопа переживают перезагрузку):**
+   * **Причина:** апстрим генерировал случайный Bluetooth MAC при каждом создании виртуального устройства; Steam считал каждое подключение новым геймпадом и сбрасывал гироскоп и раскладки.
+   * **Фикс:** фиксированные MAC-адреса (`e8:47:3a:d6:e7:74` для Normal, `e8:47:3a:d6:e7:ee` для Edge). Steam навсегда запоминает калибровки и раскладки.
+6. **Динамическое переключение источника гироскопа (планшет / правый контроллер):**
+   * Фича: мгновенное переключение между внутренним IMU планшета (`Source::Center`) и правым Joy-Con (`Source::Right`) без перезапуска игр и InputPlumber — через опрос файла `/etc/inputplumber/gyro_source`.
+7. **Профилактика лагов тачпада/мыши:**
+   * **Причина:** включение MCU IMU bypass (`0x03`) отключает аппаратную фильтрацию оптического тачпада в прошивке контроллера — курсор прыгает и дёргается.
+   * **Фикс:** драйвер принудительно держит `bypass=0x00` — тачпад плавный, поток IMU при этом активен.
+8. **Анти-джиттер фильтр и непрерывная мягкая мёртвая зона:**
+   * **Причина:** жёсткий порог мёртвой зоны создаёт скачок 0 ↔ 24 LSB и нервный микро-статтер при точном прицеливании; шум MEMS 350 Гц вызывает дрожание.
+   * **Фикс:** непрерывная мягкая мёртвая зона (`18.0 LSB`) — движение начинается плавно с 1 LSB; адаптивный EMA-фильтр низких частот ($\alpha = 0.35$ для микро-прицеливания, $\alpha = 0.95$ для быстрых фликов) с нулевой ощутимой задержкой.
+9. **Автокалибровка нулевого смещения в полёте (устранение дрейфа):**
+   * **Причина:** температурные изменения и допуски крепления Joy-Con вызывают постоянные смещения и самопроизвольный дрейф камеры.
+   * **Фикс:** драйвер следит за дисперсией дельт по всем трём осям; когда контроллер неподвижен $\ge 0.6$ секунды, непрерывно обучает нулевые офсеты и вычитает их в реальном времени. 100% симметрия направлений, дрейф устранён полностью.
+
+### 📁 Состав репозитория
+
+| Файл | Описание |
+| :--- | :--- |
+| `install-steamos.sh` / `uninstall-steamos.sh` | **Установщик/откат для SteamOS 3.9.x без отключения неизменяемости rootfs** |
+| `BUILD.md` | Воспроизводимая сборка пропатченного бинарника (коммит апстрима + тулчейн) |
+| `SHA256SUMS` | Контрольная сумма бинарника |
+| `publish-release.sh` | Создание релиза и загрузка zip-архива как ассета |
+| `fix-inputplumber.sh` | Универсальный инструмент сборки и обслуживания (установка, пересборка из исходников, pacman-хук, удаление, диагностика) |
+| `uninstall-gyro-fix.sh` | Полное удаление: возврат стокового бинарника, очистка udev/yaml-оверрайдов, сброс MCU |
+| `set-controller-gyro-speed.sh` | Регулятор множителя скорости гироскопа правого Joy-Con в реальном времени (`/etc/inputplumber/controller_gyro_speed`) |
+| `set-gyro-source.sh` | Переключение источника гироскопа между планшетом и контроллером на лету |
+| `set-ds5-gyro-speed.sh` | Регулятор множителя гироскопа для эмуляции DualSense |
+| `inputplumber-legiongo.patch` | Чистый git-патч против апстрима InputPlumber (`ShadowBlip/InputPlumber`) |
+| `50-legion_go.yaml` | Исправленный профиль устройства (`deck-uhid` по умолчанию) |
+| `99-inputplumber-device-setup.rules` | Udev-правила для прав `hidraw` и устранения лагов мыши |
+| `test-gyro.py` | Диагностика Pitch, Yaw, Roll и 1G Accel в реальном времени |
+| `test-dualsense-gyro.py` | Диагностика IMU DualSense |
+| `set-gyro-sensitivity.sh` | Регулировка чувствительности планшетного гироскопа в конфиге |
+| `fix-mouse-lag.sh` | Сброс оптического сенсора тачпада и bypass-настроек MCU |
+| `INPUTPLUMBER_GYRO_FIX.md` | Подробная техническая документация по архитектуре и протоколу |
+| `INPUTPLUMBER_PR612_FEEDBACK.md` | Отчёт о валидации и шаблоны фидбека для PR #612 |
+
+### 🚀 Быстрый старт (SteamOS 3.9.x)
+
+```bash
+# 1. Распакуйте архив из Releases и перейдите в папку
+# 2. Установка
+bash install-steamos.sh
+
+# 3. Проверка гироскопа
+python3 ~/legion-go-gyro-fix/test-gyro.py
+
+# 4. В Steam: Настройки → Контроллер → Калибровка гироскопа — должны быть оси
+```
+
+В игре: Параметры контроллера → Гироскоп → поведение **«Как мышь»**, ориентация **«Player Space»**, кнопка включения — **«Касание правого стика»** (задняя кнопка M2 зашита в драйвере под RightStickTouch).
+
+### 🧹 Полный откат (SteamOS)
+
+```bash
+bash ~/legion-go-gyro-fix/uninstall-steamos.sh
+```
+
+Убирает override сервиса, конфиг, udev-правила и файлы фикса, возвращает штатный inputplumber.
+
+### 🎮 Настройка гироскопа в игре (Steam Input)
+
+1. Откройте игру, зажмите **Steam / Legion-L** → Параметры контроллера → **Изменить раскладку** → **Гироскоп**.
+2. Поведение: **«Как мышь»** (для шутеров) или **«Как правый стик»**.
+3. Ориентация: **«Player Space»** (динамически объединяет Yaw и Roll — естественный прицел в любой позе).
+4. Кнопка включения: **«Касание правого стика»** (M2), **«Мягкое нажатие ЛТ»** (ADS) или **«Всегда включён»**.
+5. Проверка горизонта: Настройки Steam → Контроллер → Калибровка → Гироскоп.
+
+---
+
+## 🇬🇧 English version
 
 Complete solution, native HID driver patch, configuration profiles, and auto-repair scripts to enable fully functional, smooth 200 Hz gyroscope and motion aiming on the **Lenovo Legion Go** using **InputPlumber**, with persistent **DualSense (DS5)** and **Steam Deck (`deck-uhid`)** support.
 
 Includes a native reverse-engineered HID driver to read the **detachable Right Controller IMU** directly via `hidraw`, bypassing tablet-only limitations.
 
-Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on Arch Linux, CachyOS, Bazzite, ChimeraOS, and other Linux distributions.
+Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on Arch Linux, CachyOS, Bazzite, ChimeraOS, other Linux distributions, and **Valve SteamOS 3.9.x**.
 
-> ## 🍃 SteamOS 3.9.x users (Legion Go + Valve SteamOS)
+> ### 🍃 SteamOS 3.9.x users (Legion Go + Valve SteamOS)
 >
 > This fork adds a **SteamOS-specific installer that does not require
 > `steamos-readonly disable`**: the patched binary lives in `~/legion-go-gyro-fix/`
@@ -19,14 +129,11 @@ Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on
 > bash ~/legion-go-gyro-fix/uninstall-steamos.sh   # full rollback
 > ```
 >
-> See [BUILD.md](BUILD.md) for the reproducible build of the prebuilt binary and
-> [SHA256SUMS](SHA256SUMS) for integrity checks. Root cause and upstream status:
+> A ready-made archive for SteamOS is attached to [GitHub Releases](https://github.com/WAYK-A/inputplumber-legion-go-fix/releases). See [BUILD.md](BUILD.md) for the reproducible build of the prebuilt binary and [SHA256SUMS](SHA256SUMS) for integrity checks. Root cause and upstream status:
 > [ShadowBlip/InputPlumber#678](https://github.com/ShadowBlip/InputPlumber/issues/678),
 > [ValveSoftware/SteamOS#2440](https://github.com/ValveSoftware/SteamOS/issues/2440).
 
----
-
-## 🎯 What This Fix Solves
+### 🎯 What This Fix Solves
 
 1. **Native Right-Controller IMU Driver:**
    * **Cause:** Upstream InputPlumber only supported the internal tablet IMU via Linux IIO/AMD SFH. The detachable right Joy-Con sensor remained dark due to Lenovo's proprietary HID protocol.
@@ -45,7 +152,7 @@ Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on
    * **Fix:** Hardcoded persistent MAC addresses (`e8:47:3a:d6:e7:74` for Normal, `e8:47:3a:d6:e7:ee` for Edge). Steam permanently remembers calibrations and per-game mappings.
 6. **Dynamic Gyro Source Switching (Tablet vs. Detached Right Controller):**
    * **Feature:** Allows seamlessly switching between the internal Tablet IMU (`Source::Center`) and the Right Joy-Con Controller IMU (`Source::Right`, for detached/docked play) on-the-fly without restarting games or InputPlumber.
-    * **Fix:** Added live polling of `/etc/inputplumber/gyro_source`.
+   * **Fix:** Added live polling of `/etc/inputplumber/gyro_source`.
 7. **Touchpad / Mouse Lag Prevention:**
    * **Cause:** Enabling MCU IMU bypass (`0x03`) turns off internal hardware filtering on the optical trackpad in the controller firmware, causing cursor jumping and stutter.
    * **Fix:** Driver logic enforces `bypass=0x00`, keeping the optical sensor smooth while IMU streaming remains fully active.
@@ -56,15 +163,14 @@ Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on
    * **Cause:** Environmental temperature changes and Joy-Con mounting tolerances induce DC offsets, causing subtle uncommanded camera drift.
    * **Fix:** Driver monitors delta variance across all 3 gyro axes. When the controller rests stationary for $\ge 0.6$ seconds, it continuously learns and converges hardware zero-offsets, subtracting them in real-time. This guarantees 100% directional symmetry and eliminates drift completely.
 
----
-
-## 📁 Repository Contents
+### 📁 Repository Contents
 
 | File | Description |
 | :--- | :--- |
 | `install-steamos.sh` / `uninstall-steamos.sh` | **SteamOS 3.9.x installer/rollback without disabling rootfs immutability** |
 | `BUILD.md` | Reproducible build instructions for the prebuilt binary (upstream commit + toolchain) |
 | `SHA256SUMS` | Integrity checksum for the prebuilt binary |
+| `publish-release.sh` | Creates a Release and uploads the zip archive as its asset |
 | `fix-inputplumber.sh` | Comprehensive build & maintenance tool (installer, source rebuild, pacman hook, uninstaller, health check) |
 | `uninstall-gyro-fix.sh` | Complete uninstaller: restores stock binary, cleans udev/yaml overrides, resets MCU to defaults |
 | `set-controller-gyro-speed.sh` | Live real-time speed multiplier tuner for Right Joy-Con gyro (`/etc/inputplumber/controller_gyro_speed`) |
@@ -80,99 +186,35 @@ Works seamlessly in both **Desktop Mode** and **Gamescope (Steam Game Mode)** on
 | `INPUTPLUMBER_GYRO_FIX.md` | In-depth technical architecture and protocol documentation |
 | `INPUTPLUMBER_PR612_FEEDBACK.md` | Validation report and upstream feedback templates for PR #612 |
 
----
+### 🚀 Quick Start (SteamOS 3.9.x)
 
-## 🚀 Quick Start
+```bash
+# 1. Download and unzip the archive from Releases
+# 2. Install
+bash install-steamos.sh
 
-### 1. Apply Fix / Install Patched Binary
+# 3. Verify the gyroscope
+python3 ~/legion-go-gyro-fix/test-gyro.py
+
+# 4. In Steam: Settings -> Controller -> Gyro Calibration (axes should be present)
+```
+
+In-game: Controller Settings -> Gyro -> behavior **"As Mouse"**, orientation **"Player Space"**, enable button **"Right Stick Touch"** (the rear M2 button is hardwired to RightStickTouch in the driver).
+
+For Arch-based distributions, the original flow applies:
 ```bash
 sudo bash ~/fix-inputplumber.sh
 ```
-This script installs the patched InputPlumber binary with native Right Joy-Con IMU support, configures `50-legion_go.yaml`, configures udev rules, sends MCU activation packets, and restarts `inputplumber.service`.
 
-### 2. Switch Gyro Source On-the-Fly
-Switch motion sensors anytime without restarting InputPlumber or games:
-```bash
-# Switch to right controller sensor (detached / docked play)
-~/set-gyro-source.sh controller
-
-# Switch back to internal tablet sensor (handheld mode)
-~/set-gyro-source.sh tablet
-
-# Check active sensor status
-~/set-gyro-source.sh status
-```
-
-### 3. Adjust Gyro Speed Multipliers On-the-Fly
-Adjust sensitivity in real-time without restarting InputPlumber or running games:
-```bash
-# Set factor for Right Joy-Con controller (e.g. 0.17 for standard Steam 2.5 sensitivity, 0.7 default, 1.0 raw)
-~/set-controller-gyro-speed.sh 0.17
-
-# Set factor for DualSense emulation (e.g. 1.0 raw, 1.5, 2.0)
-~/set-ds5-gyro-speed.sh 1.0
-```
-
-### 4. Live Sensor Testing
-Verify motion controls in real-time from the terminal:
-```bash
-# For Steam Deck (deck-uhid)
-python3 test-gyro.py
-
-# For DualSense (ds5)
-python3 test-dualsense-gyro.py
-```
-
-### 5. Build & Patch Fresh from Upstream Source
-To compile directly from source using the included patch:
+### 🧹 Complete Uninstall & Factory Reset (SteamOS)
 
 ```bash
-sudo bash fix-inputplumber.sh --rebuild
+bash ~/legion-go-gyro-fix/uninstall-steamos.sh
 ```
 
-### 6. Auto-Repair on Package Updates (Pacman Hook)
-To automatically re-apply the patched binary whenever `pacman -Syu` updates `inputplumber`:
-```bash
-sudo bash fix-inputplumber.sh --hook
-```
+Removes the service override, config, udev rules and fix files, and restarts the stock inputplumber. The 8-step factory reset protocol of the original Arch uninstaller (`uninstall-gyro-fix.sh`) — stop daemon, remove pacman hooks, restore stock binary, remove config overrides, reset udev rules, reset controller MCU/sysfs, clean systemd overrides, verify package integrity — is described in that script and documented in `INPUTPLUMBER_GYRO_FIX.md`.
 
-### 7. Complete Uninstall & Factory Reset
-To cleanly revert all changes, restore the official upstream pacman binary, remove all overrides, and reset MCU firmware:
-```bash
-sudo bash uninstall-gyro-fix.sh
-# or: sudo bash fix-inputplumber.sh --uninstall
-```
-
-See the [Complete Uninstall Protocol](#-complete-uninstall-protocol--factory-reset) section below for technical details.
-
----
-
-## 🧹 Complete Uninstall Protocol & Factory Reset
-
-The uninstaller (`uninstall-gyro-fix.sh` / `fix-inputplumber.sh --uninstall`) performs a thorough, 8-step factory reset to ensure the system is completely restored to its original upstream state:
-
-1. **Stop Active Daemon:**
-   * Stops `inputplumber.service` to avoid file locks and race conditions while binaries and configuration files are manipulated.
-2. **Remove Automated Package Hooks:**
-   * Deletes `/etc/pacman.d/hooks/99-inputplumber-fix.hook` and `/usr/local/bin/fix-inputplumber`. This ensures future system upgrades (`pacman -Syu`) stay on standard upstream packages without reapplying patches.
-3. **Restore Official Stock Binary:**
-   * Reinstalls the official, unmodified InputPlumber binary directly from the local Pacman cache (`/var/cache/pacman/pkg/inputplumber-*.pkg.tar.zst`) or backed-up stock binary (`/usr/bin/inputplumber.stock-backup`).
-   * Cleans up all backup binaries in `/usr/bin/`.
-4. **Remove Configuration Overrides:**
-   * Removes `/etc/inputplumber/gyro_source`, `/etc/inputplumber/ds5_gyro_multiplier`, and `/etc/inputplumber/devices.d/50-legion_go.yaml*`.
-   * InputPlumber cleanly reverts to using the default, unmodified profiles in `/usr/share/inputplumber/`.
-5. **Reset Udev Rules & System Policies:**
-   * Removes `/etc/udev/rules.d/99-inputplumber-device-setup.rules` and reloads udev rules to restore standard Linux device permissions.
-6. **Reset Controller MCU & sysfs Hardware State:**
-   * Sends explicit HID commands to stop 16-bit HQ motion streaming and power down the controller IMU.
-   * Restores touchpad bypass (`0x01`), returning the controller MCU to its stock Lenovo firmware state.
-   * Reverts sysfs attributes back to Linux defaults (`os_mode=linux`, `imu_bypass_enabled=true`).
-7. **Clean Systemd Overrides:**
-   * Removes any service overrides in `/etc/systemd/system/inputplumber.service.d/` and executes `systemctl daemon-reload`.
-8. **Package Integrity Verification:**
-   * Starts the clean upstream service and runs `pacman -Qkk inputplumber` to verify that every installed file matches the official Arch/CachyOS package checksums with 100% integrity.
-
-## 🎮 In-Game Gyro Setup (Steam Input)
+### 🎮 In-Game Gyro Setup (Steam Input)
 
 1. Open Steam (Desktop Mode or Gamescope Game Mode).
 2. Open your game, press **Steam button / Legion-L** $\rightarrow$ Controller Settings $\rightarrow$ **Edit Layout** $\rightarrow$ **Gyro**.
@@ -189,5 +231,14 @@ The uninstaller (`uninstall-gyro-fix.sh` / `fix-inputplumber.sh --uninstall`) pe
 
 ---
 
-## 📜 License
+## 👥 Участники / Contributors
+
+* **[@WAYK-A](https://github.com/WAYK-A)** — диагностика на живом железе (SteamOS 3.9.5, Legion Go 8APU1), SteamOS-адаптация установщика без отключения rootfs, тестирование фикса в играх / live-hardware diagnostics, SteamOS installer adaptation, in-game testing.
+* **Kimi (Moonshot AI)** — исследование апстрима и готовых кейсов (InputPlumber#678, SteamOS#2440), сборка пропатченного бинарника из ShadowBlip/InputPlumber@`7b69754`, подготовка репозитория, релизов и документации / upstream research, building the patched binary, repository, releases and documentation.
+
+Первоначальный патч и архивные скрипты — [QQCry](https://github.com/QQCry/inputplumber-legion-go-fix) (MIT). / Original patch and base scripts by [QQCry](https://github.com/QQCry/inputplumber-legion-go-fix) (MIT).
+
+---
+
+## 📜 Лицензия / License
 MIT License
